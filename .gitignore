@@ -1,0 +1,30 @@
+
+node_modules/
+
+# Secrets et variables d'environnement
+.env
+.env.*
+!.env.example
+
+# Expo
+.expo/
+.expo-shared/
+
+# Builds
+dist/
+build/
+coverage/
+web-build/
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Système
+.DS_Store
+Thumbs.db
+
+# Fichiers temporaires
+*.log
+*.tmp

@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "QR BUSINESS",
+    "slug": "qr-business",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#F5F7FB"
+    },
+    "android": {
+      "package": "com.qrbusiness.app",
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "QR BUSINESS utilise la caméra pour scanner les QR codes."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Votre position est utilisée uniquement lorsque vous choisissez de la publier sur votre fiche entreprise."
+        }
+      ],
+      "expo-image-picker",
+      "expo-status-bar",
+      "expo-sharing"
+    ]
+  }
+}
