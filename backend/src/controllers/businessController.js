@@ -1,22 +1,51 @@
 const Business = require('../models/Business');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
+const mongoose = require('mongoose');
 
-const LOGO_DIRECTORY = path.join(__dirname, '../../uploads/logos');
+const {
+  getBusinessLogoBucket
+} = require('../config/gridfs');
 
-const deleteOldLogo = (logoUrl) => {
-  if (!logoUrl || !logoUrl.startsWith('/uploads/logos/')) return;
+const LOGO_DIRECTORY = path.join(
+  __dirname,
+  '../../uploads/logos'
+);
 
-  const filename = path.basename(logoUrl);
-  const filePath = path.join(LOGO_DIRECTORY, filename);
+// Supprimer un ancien logo
+async function deleteOldLogo(business) {
+  try {
+    // Ancien logo enregistré dans GridFS
+    if (business.logoFileId) {
+      const bucket = getBusinessLogoBucket();
 
-  fs.unlink(filePath, (error) => {
-    if (error && error.code !== 'ENOENT') {
+      await bucket.delete(business.logoFileId);
+
+      return;
+    }
+
+    // Compatibilité avec les anciens logos enregistrés sur disque
+    if (
+      business.logoUrl &&
+      business.logoUrl.startsWith('/uploads/logos/')
+    ) {
+      const filename = path.basename(business.logoUrl);
+      const filePath = path.join(LOGO_DIRECTORY, filename);
+
+      await fs.promises.unlink(filePath).catch((error) => {
+        if (error.code !== 'ENOENT') {
+          throw error;
+        }
+      });
+    }
+  } catch (error) {
+    // Une erreur de suppression ne doit pas annuler le nouvel upload
+    if (error.code !== 'ENOENT') {
       console.error('Erreur suppression ancien logo :', error);
     }
-  });
-};
+  }
+}
 
 // Génération d'un slug unique
 const generateSlug = (name) => {
@@ -33,6 +62,40 @@ const generateSlug = (name) => {
 
   return `${base || 'entreprise'}-${suffix}`;
 };
+
+// Enregistrer un logo dans GridFS
+function saveLogoToGridFS(file) {
+  return new Promise((resolve, reject) => {
+    const bucket = getBusinessLogoBucket();
+
+    const extension = {
+      'image/jpeg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp'
+    }[file.mimetype];
+
+    const filename =
+      `logo-${Date.now()}-${crypto.randomBytes(8).toString('hex')}${extension}`;
+
+    const uploadStream = bucket.openUploadStream(filename, {
+      metadata: {
+        contentType: file.mimetype,
+        originalName: file.originalname
+      }
+    });
+
+    uploadStream.on('error', reject);
+
+    uploadStream.on('finish', () => {
+      resolve({
+        fileId: uploadStream.id,
+        filename
+      });
+    });
+
+    uploadStream.end(file.buffer);
+  });
+}
 
 // CRÉER UNE PREMIÈRE FICHE ENTREPRISE
 exports.createBusiness = async (req, res, next) => {
@@ -106,6 +169,7 @@ exports.getMine = async (req, res, next) => {
     }
 
     res.json(business);
+
   } catch (error) {
     next(error);
   }
@@ -159,8 +223,10 @@ exports.updateMine = async (req, res, next) => {
   }
 };
 
-// IMPORTER LE LOGO
+// IMPORTER LE LOGO DANS GRIDFS
 exports.uploadLogo = async (req, res, next) => {
+  let newFileId = null;
+
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -173,29 +239,108 @@ exports.uploadLogo = async (req, res, next) => {
     });
 
     if (!business) {
-      fs.unlink(req.file.path, () => {});
-
       return res.status(404).json({
         message: 'Créez d’abord votre fiche entreprise.'
       });
     }
 
-    const oldLogo = business.logoUrl;
+    // Enregistrement du nouveau logo dans GridFS
+    const uploadedFile = await saveLogoToGridFS(req.file);
 
-    business.logoUrl = `/uploads/logos/${req.file.filename}`;
+    newFileId = uploadedFile.fileId;
 
-    await business.save();
+    const oldBusiness = {
+      logoUrl: business.logoUrl,
+      logoFileId: business.logoFileId
+    };
 
-    deleteOldLogo(oldLogo);
+    // Nouvelle adresse publique
+    business.logoFileId = uploadedFile.fileId;
+    business.logoUrl = `/api/businesses/logo/${uploadedFile.fileId}`;
 
-    res.json({
+    try {
+      await business.save();
+    } catch (saveError) {
+      // Nettoyage du nouveau fichier si la sauvegarde échoue
+      await getBusinessLogoBucket()
+        .delete(newFileId)
+        .catch(() => {});
+
+      throw saveError;
+    }
+
+    // Supprimer l'ancien logo après sauvegarde réussie
+    await deleteOldLogo(oldBusiness);
+
+    return res.json({
       message: 'Logo importé avec succès.',
       logoUrl: business.logoUrl,
       business
     });
 
   } catch (error) {
-    if (req.file) fs.unlink(req.file.path, () => {});
+    next(error);
+  }
+};
+
+// RÉCUPÉRER UN LOGO DEPUIS GRIDFS
+exports.getLogo = async (req, res, next) => {
+  try {
+    const { fileId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(fileId)) {
+      return res.status(400).json({
+        message: 'Identifiant du logo invalide.'
+      });
+    }
+
+    const bucket = getBusinessLogoBucket();
+
+    const objectId = new mongoose.Types.ObjectId(fileId);
+
+    const files = await bucket
+      .find({ _id: objectId })
+      .limit(1)
+      .toArray();
+
+    if (!files.length) {
+      return res.status(404).json({
+        message: 'Logo introuvable.'
+      });
+    }
+
+    const file = files[0];
+
+    const contentType = file.metadata?.contentType;
+
+    const allowedTypes = [
+      'image/jpeg',
+      'image/png',
+      'image/webp'
+    ];
+
+    if (!allowedTypes.includes(contentType)) {
+      return res.status(415).json({
+        message: 'Format de logo non pris en charge.'
+      });
+    }
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+
+    const downloadStream = bucket.openDownloadStream(objectId);
+
+    downloadStream.on('error', (error) => {
+      if (!res.headersSent) {
+        next(error);
+      } else {
+        res.destroy(error);
+      }
+    });
+
+    downloadStream.pipe(res);
+
+  } catch (error) {
     next(error);
   }
 };
@@ -203,7 +348,11 @@ exports.uploadLogo = async (req, res, next) => {
 // PUBLIER MA POSITION GPS
 exports.updateLocation = async (req, res, next) => {
   try {
-    const { latitude, longitude, mode = 'live' } = req.body;
+    const {
+      latitude,
+      longitude,
+      mode = 'live'
+    } = req.body;
 
     if (
       !Number.isFinite(latitude) ||

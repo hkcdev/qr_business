@@ -1,8 +1,8 @@
-
 const mongoose = require('mongoose');
 const { GridFSBucket } = require('mongodb');
 
-let bucket = null;
+let announcementBucket = null;
+let businessLogoBucket = null;
 
 function initializeGridFS() {
   const connection = mongoose.connection;
@@ -11,24 +11,38 @@ function initializeGridFS() {
     throw new Error('MongoDB doit être connecté avant initialisation de GridFS.');
   }
 
-  bucket = new GridFSBucket(connection.db, {
+  announcementBucket = new GridFSBucket(connection.db, {
     bucketName: 'announcementFiles'
   });
 
-  console.log('MongoDB GridFS initialisé avec succès.');
+  businessLogoBucket = new GridFSBucket(connection.db, {
+    bucketName: 'businessLogos'
+  });
 
-  return bucket;
+  console.log('MongoDB GridFS initialisé avec succès.');
+  console.log('Stockage des logos initialisé avec succès.');
+
+  return announcementBucket;
 }
 
 function getGridFSBucket() {
-  if (!bucket) {
-    throw new Error('GridFS n’a pas encore été initialisé.');
+  if (!announcementBucket) {
+    throw new Error('GridFS des annonces n’a pas encore été initialisé.');
   }
 
-  return bucket;
+  return announcementBucket;
+}
+
+function getBusinessLogoBucket() {
+  if (!businessLogoBucket) {
+    throw new Error('GridFS des logos n’a pas encore été initialisé.');
+  }
+
+  return businessLogoBucket;
 }
 
 module.exports = {
   initializeGridFS,
-  getGridFSBucket
+  getGridFSBucket,
+  getBusinessLogoBucket
 };

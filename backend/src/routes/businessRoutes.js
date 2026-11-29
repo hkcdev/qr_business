@@ -1,43 +1,20 @@
-
 const router = require('express').Router();
 const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
 
 const controller = require('../controllers/businessController');
 const { protect } = require('../middleware/auth');
 
-// Dossier de stockage des logos
-const logoDirectory = path.join(__dirname, '../../uploads/logos');
-
-if (!fs.existsSync(logoDirectory)) {
-  fs.mkdirSync(logoDirectory, { recursive: true });
-}
-
-// Configuration de Multer
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, logoDirectory);
-  },
-
-  filename: (_req, file, cb) => {
-    const extension = {
-      'image/jpeg': '.jpg',
-      'image/png': '.png',
-      'image/webp': '.webp'
-    }[file.mimetype];
-
-    const filename = `logo-${Date.now()}-${require('crypto').randomBytes(6).toString('hex')}${extension}`;
-    cb(null, filename);
-  }
-});
-
+// Stockage temporaire en mémoire.
+// Le fichier sera ensuite enregistré dans MongoDB GridFS.
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
+
   limits: {
-    fileSize: 5 * 1024 * 1024
+    fileSize: 5 * 1024 * 1024,
+    files: 1
   },
-  fileFilter: (_req, file, cb) => {
+
+  fileFilter: (_req, file, callback) => {
     const allowedTypes = [
       'image/jpeg',
       'image/png',
@@ -45,20 +22,26 @@ const upload = multer({
     ];
 
     if (!allowedTypes.includes(file.mimetype)) {
-      const error = new Error('Format refusé. Utilisez JPG, PNG ou WebP.');
+      const error = new Error(
+        'Format refusé. Utilisez JPG, PNG ou WebP.'
+      );
+
       error.status = 400;
-      return cb(error);
+      return callback(error);
     }
 
-    cb(null, true);
+    callback(null, true);
   }
 });
 
-// Gestion des erreurs d'importation
+// Gestion des erreurs Multer
 const uploadLogoMiddleware = (req, res, next) => {
   upload.single('logo')(req, res, (error) => {
     if (error) {
-      if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+      if (
+        error instanceof multer.MulterError &&
+        error.code === 'LIMIT_FILE_SIZE'
+      ) {
         error.message = 'Le logo ne doit pas dépasser 5 Mo.';
         error.status = 400;
       }
@@ -70,12 +53,20 @@ const uploadLogoMiddleware = (req, res, next) => {
   });
 };
 
+// Route publique pour récupérer un logo GridFS
+router.get('/logo/:fileId', controller.getLogo);
+
 // Profil entreprise
 router.get('/me', protect, controller.getMine);
 router.put('/me', protect, controller.updateMine);
 
 // Importation du logo
-router.post('/me/logo', protect, uploadLogoMiddleware, controller.uploadLogo);
+router.post(
+  '/me/logo',
+  protect,
+  uploadLogoMiddleware,
+  controller.uploadLogo
+);
 
 // Localisation GPS
 router.put('/me/location', protect, controller.updateLocation);
